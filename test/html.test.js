@@ -4,6 +4,38 @@ import { read } from './load.js';
 
 const html = read('index.html');
 
+test('無効な出力はコピーや同期の対象外とし、古いコピーで入力のフォーカスを奪わない', async () => {
+  const vm = await import('node:vm');
+  const source = read('script.js');
+  const nodes = {};
+  let reject;
+  const get = id => nodes[id] ??= {
+    classList: { add() {}, remove() {} }, replaceChildren() {}, select() { this.selected = true; }
+  };
+  const context = vm.createContext({
+    $: get, clearTimeout, setTimeout() {}, setStatus() {}, t: key => key,
+    navigator: { clipboard: { writeText: () => new Promise((_, fail) => { reject = fail; }) } },
+    document: { execCommand: () => false }
+  });
+  vm.runInContext(source.slice(source.indexOf('let copyVersion'), source.indexOf('function keywordNotes')), context);
+  context.setOutput('enc', '11');
+  assert.equal(get('btn-sync-cipher').disabled, false);
+  const copying = context.copyText('enc-output');
+  context.setOutput('enc');
+  reject();
+  await copying;
+  assert.equal(get('enc-output').selected, undefined);
+  assert.ok(get('btn-sync-cipher').disabled && get('btn-enc-copy').disabled);
+  context.setOutput('dec', 'a');
+  const fresh = context.copyText('dec-output');
+  reject();
+  await fresh;
+  assert.equal(get('toast').textContent, 'toast.copyFailed');
+  assert.equal(get('dec-output').selected, true);
+  assert.match(source, /'dec-input'\).addEventListener\('input'/);
+  assert.match(source, /'enc-input'\).addEventListener\('input'/);
+});
+
 test('CSP の meta があり、meta では効かない指定を書かない', () => {
   const csp = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/);
   assert.ok(csp, 'CSP の meta がない');
