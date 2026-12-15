@@ -74,45 +74,48 @@
     el.textContent = parts.filter(Boolean).join(' ');
   }
 
-  function showToast(msg) {
-    const el = $('toast');
-    el.textContent = msg || t('toast.copied');
-    el.hidden = false;
-    el.classList.add('show');
-    setTimeout(() => {
-      el.classList.remove('show');
-      el.hidden = true;
-    }, 1200);
+  let copyVersion = 0;
+  let toastTimer;
+  function resetNotice() {
+    copyVersion++;
+    clearTimeout(toastTimer);
+    $('toast').hidden = true;
+    $('toast').classList.remove('show');
   }
 
-  function copyText(id, statusId) {
+  function showToast(msg) {
+    resetNotice();
+    const el = $('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.add('show');
+    toastTimer = setTimeout(resetNotice, 1200);
+  }
+
+  async function copyText(id) {
     const el = $(id);
-    if (!el) return;
-    const done = () => {
-      showToast(t('toast.copied'));
-      const st = $(statusId);
-      if (st) {
-        const prev = st.textContent;
-        st.textContent = t('status.copied');
-        setTimeout(() => {
-          st.textContent = prev;
-        }, 1500);
-      }
-    };
-    const fallback = () => {
+    if (!el.value) return;
+    resetNotice();
+    const version = copyVersion;
+    try {
+      await navigator.clipboard.writeText(el.value);
+      if (version === copyVersion) showToast(t('toast.copied'));
+    } catch {
+      if (version !== copyVersion) return;
       el.select();
-      try {
-        document.execCommand('copy');
-        done();
-      } catch {
-        showToast(t('toast.copyFailed'));
-      }
-    };
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(el.value).then(done).catch(fallback);
-    } else {
-      fallback();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch { /* 手動コピー用に選択を残す */ }
+      showToast(t(copied ? 'toast.copied' : 'toast.copyFailed'));
     }
+  }
+
+  function setOutput(side, value = '') {
+    resetNotice();
+    $(`${side}-output`).value = value;
+    $(`btn-${side}-copy`).disabled = !value;
+    if (side === 'enc') $('btn-sync-cipher').disabled = !value;
+    $(`${side}-map`).replaceChildren();
+    setStatus(`${side}-status`, []);
   }
 
   // キーワードの入力欄から、使えない文字・読み替えた文字の注意書きを作る
@@ -244,6 +247,7 @@
   function setupTabs() {
     const tabs = [...document.querySelectorAll('.tab')];
     const select = (btn) => {
+      resetNotice();
       tabs.forEach((b) => {
         const on = b === btn;
         b.classList.toggle('active', on);
@@ -272,7 +276,13 @@
 
   // Events
   function setupEncrypt() {
+    setOutput('enc');
+    $('enc-input').addEventListener('input', () => setOutput('enc'));
+    for (const id of ['preserve-spaces-enc', 'concat-pairs-enc', 'preserve-symbols-enc']) {
+      $(id).addEventListener('change', () => setOutput('enc'));
+    }
     const update = () => {
+      setOutput('enc');
       const square = renderPreview('encrypt');
       setStatus('enc-status', keywordNotes(square).concat(labelNotes('encrypt', square)));
     };
@@ -289,7 +299,7 @@
         concat: $('concat-pairs-enc').checked,
         preserveSymbols: $('preserve-symbols-enc').checked,
       });
-      $('enc-output').value = result.cipher;
+      setOutput('enc', result.cipher);
 
       const s = result.stats;
       const parts = keywordNotes(square).concat(labelNotes('encrypt', square));
@@ -311,17 +321,18 @@
       renderMapping('enc-map', result.mapping);
     });
 
-    $('btn-enc-copy').addEventListener('click', () => copyText('enc-output', 'enc-status'));
+    $('btn-enc-copy').addEventListener('click', () => copyText('enc-output'));
     $('btn-enc-clear').addEventListener('click', () => {
       $('enc-input').value = '';
-      $('enc-output').value = '';
-      $('enc-map').replaceChildren();
-      setStatus('enc-status', []);
+      setOutput('enc');
     });
   }
 
   function setupDecrypt() {
+    setOutput('dec');
+    $('dec-input').addEventListener('input', () => setOutput('dec'));
     const update = () => {
+      setOutput('dec');
       const square = renderPreview('decrypt');
       setStatus('dec-status', keywordNotes(square).concat(labelNotes('decrypt', square)));
     };
@@ -349,7 +360,7 @@
       const square = renderPreview('decrypt');
       const norm = Core.normalizeInput($('dec-input').value);
       const result = Core.decrypt(square, norm.text);
-      $('dec-output').value = result.plain;
+      setOutput('dec', result.plain);
 
       const s = result.stats;
       const parts = keywordNotes(square).concat(labelNotes('decrypt', square));
@@ -374,12 +385,10 @@
       renderMapping('dec-map', result.mapping);
     });
 
-    $('btn-dec-copy').addEventListener('click', () => copyText('dec-output', 'dec-status'));
+    $('btn-dec-copy').addEventListener('click', () => copyText('dec-output'));
     $('btn-dec-clear').addEventListener('click', () => {
       $('dec-input').value = '';
-      $('dec-output').value = '';
-      $('dec-map').replaceChildren();
-      setStatus('dec-status', []);
+      setOutput('dec');
     });
   }
 
@@ -760,6 +769,7 @@
       I18n.set(next);
     });
     I18n.onChange(() => {
+      resetNotice();
       // 動的に作った部分は計算し直す。結果の文言は言語が混ざらないように消す
       for (const tab of Object.keys(PANELS)) renderPreview(tab);
       for (const fn of Object.values(refresh)) fn();
